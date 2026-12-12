@@ -1,0 +1,187 @@
+---
+title: "AI Visibility Audit Swarm"
+description: "Build an evidence-first swarm that audits how search engines and AI assistants can read, understand, and cite a website"
+icon: "magnifying-glass-chart"
+---
+
+## Overview
+
+This example builds a four-agent audit pipeline for a question every marketing
+team now asks: when a buyer asks an AI assistant for a recommendation, can the
+assistant read your site, understand who you are, and cite you accurately?
+
+The swarm does not browse the web and it does not guess. You paste in evidence
+you collected — `robots.txt`, sitemap URLs, page text, structured data, and
+sample answers from AI assistants — and each agent works only from that
+evidence. Anything the evidence does not show is reported as **not verified**,
+never as a finding. That rule is what makes the output safe to hand to a
+client or a manager.
+
+## Why a sequential workflow
+
+An audit is a chain of dependencies, so `SequentialWorkflow` fits:
+
+1. **Evidence collector** — inventories what was provided and what is missing.
+2. **Technical auditor** — checks crawlability and indexability signals.
+3. **Entity and citation auditor** — checks identity consistency and how AI
+   answers describe the brand.
+4. **Report writer** — turns the findings into a prioritized action plan.
+
+Each stage receives the previous stage's output, so the report writer can
+only recommend fixes for problems the earlier agents actually documented.
+
+## What to collect before you run it
+
+Gather these inputs first. Missing items are fine — the collector will flag
+them — but a complete set produces a far better audit:
+
+- The site's `robots.txt` and the URL of its XML sitemap
+- The text of the home page and one key landing page
+- Any JSON-LD structured data found on those pages
+- The brand's name, legal name, and one-line description as the company states
+  them
+- Three to five real answers from AI assistants to buyer questions such as
+  "best [category] for [audience]", copied verbatim with the assistant named
+
+## Complete implementation
+
+```python
+from swarms import Agent, SequentialWorkflow
+
+MODEL = "gpt-5.4"
+
+collector = Agent(
+    agent_name="Evidence-Collector",
+    system_prompt="""
+    You inventory audit evidence. List every artifact provided (robots.txt,
+    sitemap, page text, structured data, AI answers) and every artifact that
+    is missing. Quote the exact lines you will pass downstream. Do not
+    interpret, score, or recommend anything. If an artifact was not provided,
+    write "not verified" next to it.
+    """,
+    model_name=MODEL,
+    max_loops=1,
+)
+
+technical_auditor = Agent(
+    agent_name="Technical-Auditor",
+    system_prompt="""
+    You audit crawlability and indexability from the evidence inventory.
+    Check: robots.txt rules that block crawlers, sitemap presence and
+    coverage, canonical and robots meta signals in the page text, and
+    whether key content appears in plain text rather than only in scripts.
+    For each check, cite the evidence line, mark it pass, fail, or not
+    verified, and state the user impact in one sentence. Never invent a
+    status code, header, or file you were not shown.
+    """,
+    model_name=MODEL,
+    max_loops=1,
+)
+
+entity_auditor = Agent(
+    agent_name="Entity-Citation-Auditor",
+    system_prompt="""
+    You audit identity and citation readiness. Compare the brand name, legal
+    name, and description across the page text and structured data, and flag
+    every inconsistency. Then read the sample AI answers: is the brand
+    mentioned, described accurately, and cited with a link? Quote the exact
+    sentences. Separate three cases clearly: mentioned and accurate,
+    mentioned with errors, and absent. Do not promise that any fix will
+    produce a mention or a citation.
+    """,
+    model_name=MODEL,
+    max_loops=1,
+)
+
+report_writer = Agent(
+    agent_name="Report-Writer",
+    system_prompt="""
+    You write the final audit report in Markdown with four sections:
+    Executive summary, Findings (each with evidence, impact, and severity),
+    Prioritized action plan (ordered by impact divided by effort, with an
+    owner for each action), and Not verified (everything the evidence could
+    not confirm, and how to collect it). Recommend only fixes for documented
+    findings. State clearly that no change guarantees ranking, mention, or
+    citation in any search engine or AI assistant.
+    """,
+    model_name=MODEL,
+    max_loops=1,
+)
+
+audit = SequentialWorkflow(
+    name="AI-Visibility-Audit",
+    agents=[collector, technical_auditor, entity_auditor, report_writer],
+    max_loops=1,
+    output_type="final",
+)
+
+evidence = """
+BRAND: Example Co (legal name: Example Company Ltd.)
+DESCRIPTION: Example Co builds invoicing software for freelancers.
+
+ROBOTS.TXT:
+User-agent: *
+Disallow: /admin/
+Sitemap: https://example.com/sitemap.xml
+
+HOME PAGE TEXT (excerpt):
+Example Co — Invoicing for freelancers. Send invoices, get paid faster.
+
+STRUCTURED DATA: none found on the home page.
+
+AI ANSWERS:
+- Assistant A, "best invoicing tools for freelancers": mentions three
+  competitors, does not mention Example Co.
+- Assistant B, "what is Example Co": describes it as accounting software
+  for small businesses. No citation link.
+"""
+
+if __name__ == "__main__":
+    report = audit.run(evidence)
+    with open("ai_visibility_audit.md", "w") as f:
+        f.write(report)
+    print(report)
+```
+
+## Reading the report
+
+The example evidence above contains three classic findings, and a good run
+surfaces all of them with quotes:
+
+- **No structured data** on the home page, so assistants must infer what the
+  company is from prose alone.
+- **Category drift**: the site says "invoicing for freelancers" while
+  Assistant B says "accounting software for small businesses" — the entity
+  description is not consistent enough to repeat accurately.
+- **Absence in the buying answer**: the brand is missing from the exact
+  question a buyer asks, which is the gap the action plan should attack
+  first.
+
+Just as important is the **Not verified** section. Because you never pasted
+HTTP headers, redirect chains, or the sitemap contents, the report lists them
+as unknown instead of silently assuming they are fine. Collect them, paste
+them in, and rerun — the same swarm produces a deeper audit with no code
+changes.
+
+## Variations
+
+- **Competitor pass**: run the same workflow once per competitor with the
+  same AI answers, then diff the action plans to see who is citable today
+  and why.
+- **Monthly monitoring**: save each month's evidence and report with a date.
+  The diff between two runs is your citation-share trend, measured from
+  real answers rather than vibes.
+- **Cheaper model for collection**: the collector only inventories text, so
+  point it at a smaller model and keep the stronger model for the auditors
+  and the writer.
+
+## Best practices
+
+- Paste evidence verbatim. Paraphrased evidence produces paraphrased audits.
+- Keep `max_loops=1` on every agent. An audit must be reproducible; looping
+  until the model is satisfied makes two runs incomparable.
+- Treat AI answers as samples, not rankings. Assistants vary by session,
+  location, and phrasing, so collect several answers per question before
+  concluding a brand is absent.
+- Never present the action plan as a guarantee. The plan removes documented
+  blockers; mentions and citations remain the assistant's decision.
