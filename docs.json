@@ -459,7 +459,8 @@
             "pages": [
               "examples/use-cases/research-team",
               "examples/use-cases/content-creation",
-              "examples/use-cases/data-analysis"
+              "examples/use-cases/data-analysis",
+              "examples/use-cases/ai-visibility-audit"
             ]
           },
           {
